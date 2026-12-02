@@ -1,6 +1,18 @@
 // Unlock flow against a fake App Store / Google Play: npm run test:unlock
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
-const URL_ = 'file://' + require('path').join(__dirname, '../../nikke-bol/index.html');
+// Serve the app over http, as a real origin: storage for file:// pages can lag behind a reload.
+const http = require('http'), fs = require('fs'), nodePath = require('path');
+const ROOT = nodePath.join(__dirname, '../../nikke-bol');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const server = http.createServer((req, res) => {
+  const file = nodePath.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES[nodePath.extname(file)] || 'application/octet-stream' }); res.end(data);
+  });
+});
+let URL_ = '';
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  · ' + extra : ''}`); if (!ok) fails++; };
 
@@ -14,7 +26,7 @@ const fakeStore = () => {
     Haptics: { impact: () => {}, notification: () => {} },
     NativePurchases: {
       getPurchases: async () => { if (S.getFail) throw new Error('Billing service unavailable'); return { purchases: S.owned || S.pendingTx ? [tx()] : [] }; },
-      getProduct: async () => { if (S.productFail) throw new Error('Product not found'); return { product: { identifier: 'nikkebol.unlock', title: 'Unlock everything', priceString: '£3.99', price: 3.99, currencyCode: 'GBP', isFamilyShareable: S.platform === 'ios' } }; },
+      getProduct: async () => { if (S.productFail) throw new Error(S.productFail === 'missing' ? 'Product not found' : 'Billing service unavailable'); return { product: { identifier: 'nikkebol.unlock', title: 'Unlock everything', priceString: '£3.99', price: 3.99, currencyCode: 'GBP', isFamilyShareable: S.platform === 'ios' } }; },
       purchaseProduct: async () => {
         if (S.purchase === 'pending') { S.pendingTx = S.platform === 'android'; throw new Error(S.platform === 'ios' ? 'Transaction pending' : 'Purchase is pending'); }
         if (S.purchase === 'cancel') throw new Error(S.platform === 'ios' ? 'User cancelled' : 'Purchase is not purchased');
@@ -38,6 +50,8 @@ async function newLearner(p, level = 'child') {
 }
 
 (async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  URL_ = `http://127.0.0.1:${server.address().port}/index.html`;
   const b = await chromium.launch(); const errs = [];
   const ctx = await b.newContext({ viewport: { width: 400, height: 860 } });
   const p = await ctx.newPage();
@@ -66,7 +80,11 @@ async function newLearner(p, level = 'child') {
   await p.evaluate(() => { window.__store.productFail = true; Unlock.product = null; });
   await p.click('.tile[data-s="write"]'); await gate(p); await until(p, () => $('pwBuy') && $('pwBuy').textContent.includes('Try again'));
   check('unlock page: store unavailable shows Try again', (await p.textContent('#pwBuy')).includes('Try again') && (await p.textContent('#pageBody')).includes("isn't available"));
-  await p.evaluate(() => { window.__store.productFail = false; }); await p.click('#pwBuy'); await until(p, () => $('pwBuy') && $('pwBuy').textContent.includes('£'));
+  await p.evaluate(() => { window.__store.productFail = 'missing'; Unlock.product = null; Unlock.productErr = false; Unlock.loadProduct().then(() => Unlock.redraw()); });
+  await until(p, () => $('pwBuy') && $('pwBuy').textContent.includes('Coming soon'));
+  check('unlock page: before launch it says the full app goes on sale at launch', (await p.textContent('#pageBody')).includes('goes on sale when Nikke Bol launches') && await p.evaluate(() => $('pwBuy').disabled));
+  await p.evaluate(() => { window.__store.productFail = false; Unlock.productErr = false; Unlock.loadProduct().then(() => Unlock.redraw()); });
+  await until(p, () => $('pwBuy') && $('pwBuy').textContent.includes('£'));
   check('unlock page: price comes from the store', (await p.textContent('#pwBuy')).includes('£3.99'), await p.textContent('#pwBuy'));
   check('unlock page: Family Sharing line on iOS', (await p.textContent('#pageBody')).includes('Family Sharing'));
 
@@ -89,7 +107,7 @@ async function newLearner(p, level = 'child') {
 
   // --- Reopen: store still says owned ---
   await p.reload(); await until(p, () => Unlock.rec.checked > Date.now() - 5000 || window.__store.getFail);
-  check('reopen: still unlocked', await p.evaluate(() => Unlock.has()) && (await p.$$eval('.node.paid', n => n.length)) === 0);
+  check('reopen: still unlocked', await p.evaluate(() => Unlock.has()) && (await p.$$eval('.node.paid', n => n.length)) === 0, await p.evaluate(() => JSON.stringify({ has: Unlock.has(), rec: Unlock.rec, review: localStorage.getItem('nikke-bol:review'), paid: document.querySelectorAll('.node.paid').length, view: state.view, tab: state.tab, welcome: !$('welcome').hidden })));
 
   // --- Offline at start: keep the last answer ---
   await p.evaluate(() => localStorage.setItem('__storecfg', JSON.stringify({ owned: false, getFail: true })));
@@ -150,6 +168,13 @@ async function newLearner(p, level = 'child') {
   await p5.addInitScript(fakeStore); await p5.goto(URL_); await until(p5, () => Unlock.rec.checked > 0);
   check('android: pending payment stays locked and is remembered', await p5.evaluate(() => !Unlock.has() && Unlock.rec.pending));
 
+  // --- Reading lessons show the letters the path hasn't taught yet ---
+  const fresh = await p.evaluate(() => lettersNewIn(PATH.find(u => u.id === 'r-mukta')).join(''));
+  check('reading: the first lesson introduces ਘ ਰ ਜ ਲ ਫ ਮ ਬ ਨ (ਕ and ਸ were taught already)', fresh === 'ਘਰਜਲਫਮਬਨ', fresh);
+  await p.evaluate(() => { goHome(); startUnit(PATH.find(u => u.id === 'r-mukta')); });
+  check('reading: the lesson page shows ਮ under New letters', (await p.textContent('#pageBody')).includes('ਨਵੇਂ ਅੱਖਰ') && await p.evaluate(() => [...document.querySelectorAll('.letterchip')].some(b => b.textContent.startsWith('ਮ'))));
+  check('path: says how many units are in the full app', await p.evaluate(() => { Unlock.rec = { ...Unlock.rec, owned: false }; store.set('nikke-bol:review', 0); state.tab = 'path'; goHome(); return document.querySelector('.pathnote') ? document.querySelector('.pathnote').textContent : ''; }) .then(t => /\d+ more are in the full app/.test(t)));
+
   // --- Review code for app reviewers (a test code, not the real one) ---
   const testHash = require('crypto').createHash('sha256').update('TESTCODE2345').digest('hex');
   const ctx8 = await b.newContext({ viewport: { width: 400, height: 860 } }); const p8 = await ctx8.newPage();
@@ -185,5 +210,6 @@ async function newLearner(p, level = 'child') {
 
   console.log(errs.join('\n') || 'no page errors'); console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
   await b.close();
+  server.close();
   process.exitCode = fails ? 1 : 0;
 })();
