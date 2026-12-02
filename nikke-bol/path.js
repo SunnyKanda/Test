@@ -3,6 +3,32 @@
 
 const UNIT_SAY = { numbers1: "ਇੱਕ ਤੋਂ ਪੰਜ", numbers2: "ਛੇ ਤੋਂ ਦਸ", numbers3: "ਗਿਆਰਾਂ ਤੋਂ ਪੰਦਰਾਂ", numbers4: "ਸੋਲ਼ਾਂ ਤੋਂ ਵੀਹ", letters1: "ਪੈਂਤੀ", letters2: "ਪੈਂਤੀ", letters3: "ਪੈਂਤੀ", letters4: "ਪੈਂਤੀ", months1: "ਮਹੀਨੇ", months2: "ਮਹੀਨੇ" };
 const lessonById = id => [...MATRAS, ...MARKS].find(m => m.id === id);
+
+/* Letters a reading lesson's words use, so learners meet any the path hasn't taught yet
+   (the first reading lesson comes before most of the ਪੈਂਤੀ units). */
+const LETTER_SOUND = { "ੳ": "u", "ਅ": "a", "ੲ": "i", "ਸ": "s", "ਹ": "h", "ਕ": "k", "ਖ": "kh", "ਗ": "g", "ਘ": "gh", "ਙ": "ng", "ਚ": "ch", "ਛ": "chh", "ਜ": "j", "ਝ": "jh", "ਞ": "ny",
+  "ਟ": "t", "ਠ": "th", "ਡ": "d", "ਢ": "dh", "ਣ": "n", "ਤ": "t", "ਥ": "th", "ਦ": "d", "ਧ": "dh", "ਨ": "n", "ਪ": "p", "ਫ": "ph", "ਬ": "b", "ਭ": "bh", "ਮ": "m", "ਯ": "y", "ਰ": "r", "ਲ": "l", "ਵ": "v", "ੜ": "rh" };
+const CARRIER = { "ਆ": "ਅ", "ਐ": "ਅ", "ਔ": "ਅ", "ਇ": "ੲ", "ਈ": "ੲ", "ਏ": "ੲ", "ਉ": "ੳ", "ਊ": "ੳ", "ਓ": "ੳ" };
+function lettersIn(words) {
+  const out = [];
+  for (const wd of words) for (const ch of wd.pa.normalize("NFD")) { // NFD splits ਸ਼ into ਸ + nukta
+    const l = CARRIER[ch] || ch;
+    if (LETTER_SOUND[l] && !out.includes(l)) out.push(l);
+  }
+  return out;
+}
+function lettersNewIn(u) {
+  const known = new Set();
+  PATH.slice(0, PATH.indexOf(u)).forEach(x => {
+    if (x.kind === "words" && x.cat === "painti") x.words.forEach(l => known.add(l));
+    if (x.kind === "read") lettersIn(lessonById(x.lesson).words).forEach(l => known.add(l));
+  });
+  return lettersIn(lessonById(u.lesson).words).filter(l => !known.has(l));
+}
+const letterButtons = letters => `<div class="sylgrid">${letters.map(l => {
+  const it = CATS.find(c => c.id === "painti").sets[0].items.find(x => x.letter === l);
+  return `<button class="syl letterchip" data-say="${it.pa}" aria-label="${l}, ${it.tr}">${l}<small>${LETTER_SOUND[l]}</small></button>`;
+}).join("")}</div>`;
 function unitInfo(u) {
   if (u.kind === "read") { const m = lessonById(u.lesson); return { pa: m.name, en: MATRAS.includes(m) ? `Reading · ${m.sound}` : "Reading", say: m.name }; }
   if (u.kind === "sentences") return { pa: UI_SAY.sentences, en: "Sentences", say: UI_SAY.sentences };
@@ -35,7 +61,9 @@ function renderPath(root) {
   const stepY = 116, top = 40, h = top + units.length * stepY;
   const W = Math.min(520, (root.clientWidth || innerWidth - 32)), U = Math.min(70, W * .17); // px per step sideways
   const pos = i => ({ x: PATH_X[i % PATH_X.length], y: top + i * stepY });
+  const paid = units.filter(u => !Unlock.unitOpen(u)).length;
   root.innerHTML = `<div class="pathhead"><b>${done} of ${units.length} units</b><span class="track"><i style="width:${done / units.length * 100}%"></i></span></div>
+    ${paid ? `<p class="pathnote">The first ${units.length - paid} units are free. 🔒 ${paid} more are in the full app.</p>` : ""}
     <div class="path" style="height:${h}px; width:${W}px">
       <svg class="stitch" viewBox="0 0 ${W} ${h}" aria-hidden="true">
         <path d="${units.map((_, i) => { const p = pos(i); return (i ? "L" : "M") + (W / 2 + p.x * U) + " " + (p.y + 34); }).join(" ")}"/></svg>
@@ -69,9 +97,11 @@ function startUnit(u) {
     if (u.kind !== "read" && i < 0) i = 0;
     openPage(info.pa, `${info.en} · ${UI_SAY.learn}`, body => {
       if (i < 0) {
-        const m = lessonById(u.lesson), isMatra = MATRAS.includes(m);
+        const m = lessonById(u.lesson), isMatra = MATRAS.includes(m), fresh = lettersNewIn(u);
         body.innerHTML = `<div class="hero-sign"><button class="hero" data-say="${m.name}">${isMatra ? "ਕ" + m.sign : m.words[0].pa}</button>
           <div><div class="pa">${m.name}</div>${S.tr ? `<div class="tr">${m.nameTr}</div>` : ""}<p>${esc(m.how)}</p></div></div>
+          ${fresh.length ? `<h3 class="sect">ਨਵੇਂ ਅੱਖਰ <small>New letters in these words · tap to hear</small></h3>${letterButtons(fresh)}
+            <p class="hint">Every letter is in Words → ਪੈਂਤੀ too.</p>` : ""}
           ${isMatra ? `<div class="sylgrid">${CONSONANTS.slice(0, 15).map(c => `<button class="syl" data-say="${c + m.sign}">${c + m.sign}</button>`).join("")}</div>` : ""}
           <button class="cta" id="uNext">Read the words ›</button>`;
         tapToSay(body);

@@ -52,6 +52,7 @@ function openLesson(m) {
         <div><div class="pa">${m.name}${m.sign ? ` <span class="signbox">${"◌" + m.sign}</span>` : ""}</div>${S.tr ? `<div class="tr">${m.nameTr}</div>` : ""}<p>${esc(m.how)}</p></div></div>
       ${isMatra ? `<h3 class="sect">ਸੁਣੋ <small>Tap each one</small></h3>
         <div class="sylgrid">${CONSONANTS.map(c => `<button class="syl" data-say="${c + m.sign}">${c + m.sign}</button>`).join("")}</div>` : ""}
+      <h3 class="sect">ਅੱਖਰ <small>Letters in these words · tap to hear</small></h3>${letterButtons(lettersIn(m.words))}
       <h3 class="sect">ਪੜ੍ਹੋ <small>Read these words</small></h3>
       <div class="wordlist">${m.words.map(w => `<button class="wcard" data-say="${w.pa}"><span class="emo">${w.e}</span><span class="pa">${w.pa}</span>${S.tr ? `<span class="tr">${w.tr}</span>` : ""}${S.en ? `<span class="en">${w.en}</span>` : ""}</button>`).join("")}</div>
       <button class="cta" id="readGo">Practise reading ▶</button>`;

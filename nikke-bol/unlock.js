@@ -84,7 +84,7 @@ const Unlock = {
   async loadProduct() {
     const p = this.plugin(); if (!p || this.product) return;
     try { this.product = (await p.getProduct({ productIdentifier: UNLOCK_ID, productType: "inapp" })).product; this.productErr = false; }
-    catch (e) { this.productErr = true; }
+    catch (e) { this.productErr = /not found/i.test(String(e && e.message || e)) ? "missing" : true; } // missing: not on sale yet
   },
   async buy() {
     const p = this.plugin(); if (!p || this.busy) return;
@@ -149,9 +149,10 @@ function openUnlock(then = goHome, back = goHome) {
       <p class="hint">Free for everyone: all the word cards, the find-it game, the first ${FREE_UNITS} units, stickers and the calendar.</p>
       ${p ? `
         ${U.rec.pending ? `<p class="pw-note" role="status">Waiting for the payment to finish, or for a parent to approve it with Ask to Buy. Nikke Bol unlocks by itself when it's done.</p>` : ""}
-        ${U.productErr && !U.product ? `<p class="pw-note" role="status">The store isn't available right now. Check the internet connection and try again.</p>` : ""}
-        <div class="row2"><button class="cta" id="pwBuy" ${U.busy || !U.product && !U.productErr && !U.rec.pending ? "disabled" : ""}>${
-          U.rec.pending ? "Check again" : U.product ? `Unlock everything · ${esc(price)}` : U.productErr ? "Try again" : "Loading…"}</button></div>
+        ${U.productErr === "missing" && !U.product ? `<p class="pw-note" role="status">The full app goes on sale when Nikke Bol launches. All of it is already built and waiting.</p>`
+          : U.productErr && !U.product ? `<p class="pw-note" role="status">The store isn't available right now. Check the internet connection and try again.</p>` : ""}
+        <div class="row2"><button class="cta" id="pwBuy" ${U.busy || !U.product && (U.productErr === "missing" || !U.productErr) && !U.rec.pending ? "disabled" : ""}>${
+          U.rec.pending ? "Check again" : U.product ? `Unlock everything · ${esc(price)}` : U.productErr === "missing" ? "Coming soon" : U.productErr ? "Try again" : "Loading…"}</button></div>
         <div class="row2"><button class="cta ghost" id="pwRestore" ${U.busy ? "disabled" : ""}>Restore purchase</button></div>
         <p class="pw-msg" role="status">${esc(U.msg)}</p>
         <p class="small pw-small">No subscription and no ads. ${store_} takes the payment; Nikke Bol never sees your card details and collects nothing.${U.product && U.product.isFamilyShareable ? " Shared with your family through Family Sharing." : ""} Bought it before? Restore it with the same ${U.platform() === "ios" ? "Apple ID" : "Google account"}.</p>
